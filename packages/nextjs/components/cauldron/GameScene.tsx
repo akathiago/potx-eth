@@ -12,26 +12,17 @@ type Props = {
 };
 
 // --- Sprite configs ---
-const CHAR = { fw: 100, fh: 56 };
+const SOLDIER = { fw: 100, fh: 100 };
 const FURNACE = { fw: 64, fh: 64 };
 const CAMPFIRE = { fw: 32, fh: 32 };
-const TILE = 96;
 const W = 768;
 const H = 420;
 
-const CHAR_ANIMS: Record<string, { row: number; frames: number; speed: number }> = {
-  idle: { row: 0, frames: 6, speed: 9 },
-  walk: { row: 2, frames: 8, speed: 5 },
-  raise: { row: 4, frames: 4, speed: 8 },
+const SOLDIER_ANIMS: Record<string, { src: string; frames: number; speed: number }> = {
+  idle: { src: "/assets/soldier/idle.png", frames: 6, speed: 10 },
+  walk: { src: "/assets/soldier/walk.png", frames: 8, speed: 6 },
+  attack: { src: "/assets/soldier/attack.png", frames: 6, speed: 7 },
 };
-
-const CHAR_PATHS = [
-  "/assets/character/skins/male-skin1.png",
-  "/assets/character/male-clothing/pants.png",
-  "/assets/character/male-clothing/boots.png",
-  "/assets/character/male-clothing/blue-shirt.png",
-  "/assets/character/male-hair/hair3.png",
-];
 
 const BG_PATHS = [
   "/assets/platformer/bg-layers/normal/layer5.png",
@@ -56,7 +47,7 @@ function loadImg(src: string): Promise<HTMLImageElement> {
 type Imgs = {
   bg: HTMLImageElement[];
   clouds: HTMLImageElement[];
-  char: HTMLImageElement[];
+  soldier: Record<string, HTMLImageElement>;
   furnace: HTMLImageElement;
   campfire: HTMLImageElement;
   floor: HTMLImageElement;
@@ -75,17 +66,21 @@ export default function GameScene({ phase, charX, won, payout }: Props) {
   // Preload all images once
   useEffect(() => {
     (async () => {
-      const [bg, clouds, char, furnace, campfire, floor, pineTree, tree] = await Promise.all([
-        Promise.all(BG_PATHS.map(loadImg)),
-        Promise.all(CLOUD_PATHS.map(loadImg)),
-        Promise.all(CHAR_PATHS.map(loadImg)),
-        loadImg("/assets/platformer/furnace.png"),
-        loadImg("/assets/platformer/animated/campfire.png"),
-        loadImg("/assets/platformer/floor-tiles1.png"),
-        loadImg("/assets/platformer/Large Pine Tree.png"),
-        loadImg("/assets/platformer/Tree1.png"),
-      ]);
-      imgsRef.current = { bg, clouds, char, furnace, campfire, floor, pineTree, tree };
+      const [bg, clouds, soldierIdle, soldierWalk, soldierAttack, furnace, campfire, floor, pineTree, tree] =
+        await Promise.all([
+          Promise.all(BG_PATHS.map(loadImg)),
+          Promise.all(CLOUD_PATHS.map(loadImg)),
+          loadImg(SOLDIER_ANIMS.idle.src),
+          loadImg(SOLDIER_ANIMS.walk.src),
+          loadImg(SOLDIER_ANIMS.attack.src),
+          loadImg("/assets/platformer/furnace.png"),
+          loadImg("/assets/platformer/animated/campfire.png"),
+          loadImg("/assets/platformer/copiapiso.png"),
+          loadImg("/assets/platformer/Large Pine Tree.png"),
+          loadImg("/assets/platformer/Tree1.png"),
+        ]);
+      const soldier = { idle: soldierIdle, walk: soldierWalk, attack: soldierAttack };
+      imgsRef.current = { bg, clouds, soldier, furnace, campfire, floor, pineTree, tree };
     })();
   }, []);
 
@@ -104,10 +99,17 @@ export default function GameScene({ phase, charX, won, payout }: Props) {
       frameRef.current++;
       const f = frameRef.current;
       const { phase, charX, won, payout } = propsRef.current;
-      const groundY = H - TILE;
+      const groundY = H - 96;
 
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, W, H);
+
+      // ── 0. Sky fill (so clouds don't float on black) ──
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.7);
+      skyGrad.addColorStop(0, "#7ec8d9");
+      skyGrad.addColorStop(1, "#b8e4ec");
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, W, H);
 
       // ── 1. Background layers (back → front, bottom-aligned) ──
       for (const layer of imgs.bg) {
@@ -146,9 +148,11 @@ export default function GameScene({ phase, charX, won, payout }: Props) {
         imgs.tree.height * tS,
       );
 
-      // ── 4. Ground tiles (row 1 = green grass) ──
-      for (let x = 0; x < W; x += TILE) {
-        ctx.drawImage(imgs.floor, 0, TILE, TILE, TILE, x, groundY, TILE, TILE);
+      // ── 4. Ground (copiapiso.png tiled across full width) ──
+      const tileW = imgs.floor.width;
+      const tileH = imgs.floor.height;
+      for (let x = 0; x < W; x += tileW) {
+        ctx.drawImage(imgs.floor, x, groundY, tileW, tileH);
       }
 
       // ── 5. Campfire (5-frame loop) ──
@@ -203,24 +207,26 @@ export default function GameScene({ phase, charX, won, payout }: Props) {
         FURNACE.fh * fnS,
       );
 
-      // ── 7. Character (layered sprites) ──
-      const animKey = phase === "walking" ? "walk" : phase === "throwing" ? "raise" : "idle";
-      const anim = CHAR_ANIMS[animKey];
-      const cFrame = Math.floor(f / anim.speed) % anim.frames;
-      const cS = 3;
-      const cX = (charX / 100) * W - (CHAR.fw * cS) / 2;
-      const cY = groundY - CHAR.fh * cS + 4;
-      const sx = cFrame * CHAR.fw;
-      const sy = anim.row * CHAR.fh;
+      // ── 7. Soldier character ──
+      const isMoving = phase === "walking" || phase === "throwing";
+      const animKey = phase === "walking" ? "walk" : phase === "throwing" ? "attack" : "idle";
+      const anim = SOLDIER_ANIMS[animKey];
+      const cFrame = isMoving ? Math.floor(f / anim.speed) % anim.frames : 0;
+      const cS = 2.8;
+      const charW = SOLDIER.fw * cS;
+      const charH = SOLDIER.fh * cS;
+      const cX = (charX / 100) * W - charW / 2;
+      const cY = groundY - charH + 120;
+      const sx = cFrame * SOLDIER.fw;
+      const sheet = imgs.soldier[animKey];
 
-      for (const layer of imgs.char) {
-        ctx.drawImage(layer, sx, sy, CHAR.fw, CHAR.fh, cX, cY, CHAR.fw * cS, CHAR.fh * cS);
-      }
+      // Draw facing left (default sprite direction)
+      ctx.drawImage(sheet, sx, 0, SOLDIER.fw, SOLDIER.fh, cX, cY, charW, charH);
 
       // ── 8. Flying coin ──
       if (phase === "throwing") {
         const coinT = (f % 50) / 50;
-        const csX = cX + CHAR.fw * cS * 0.6;
+        const csX = cX + charW * 0.6;
         const csY = cY + 20;
         const ceX = fnX + (FURNACE.fw * fnS) / 2;
         const ceY = fnY + 20;
